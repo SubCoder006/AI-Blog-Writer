@@ -5,9 +5,11 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from groq import RateLimitError
+from pydantic import ValidationError
 from tenacity import wait_none
 
-from blogagent.llm import FALLBACK, PRIMARY, LLMClient
+from blogagent.llm import FALLBACK, PRIMARY, LLMClient, _extract_json
+from blogagent.schemas import Outline, Section
 
 
 def _ok(text: str) -> SimpleNamespace:
@@ -52,3 +54,60 @@ def test_falls_back_when_primary_stays_rate_limited(
 
     models = [c.kwargs["model"] for c in mock_groq.chat.completions.create.call_args_list]
     assert models == [PRIMARY] * 4 + [FALLBACK]  # 4 retries, then one fallback call
+
+
+# ---- _extract_json ----
+
+
+def test_extract_json_plain() -> None:
+    assert _extract_json('{"a": 1}') == '{"a": 1}'
+
+
+def test_extract_json_fenced() -> None:
+    assert _extract_json('Here:\n```json\n{"a": 1}\n```\nDone') == '{"a": 1}'
+
+
+def test_extract_json_with_surrounding_prose() -> None:
+    assert _extract_json('Sure! {"a": 1} hope that helps') == '{"a": 1}'
+
+
+def test_extract_json_without_braces_returns_text() -> None:
+    assert _extract_json("no json here") == "no json here"
+
+
+# ---- complete_json ----
+
+
+def _valid_outline_json() -> str:
+    sections = [Section(title=f"Section {i}", goal="Explain") for i in range(3)]
+    return Outline(title="A Valid Title", audience="devs", sections=sections).model_dump_json()
+
+
+def test_complete_json_valid_first_try(client: LLMClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = MagicMock(side_effect=[_valid_outline_json()])
+    monkeypatch.setattr(client, "complete", fake)
+    result = client.complete_json("sys", "user", Outline)
+    assert result.title == "A Valid Title"
+    assert fake.call_count == 1
+
+
+def test_complete_json_repairs_after_bad_reply(
+    client: LLMClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = MagicMock(side_effect=["not json", _valid_outline_json()])
+    monkeypatch.setattr(client, "complete", fake)
+    result = client.complete_json("sys", "user", Outline)
+    assert len(result.sections) == 3
+    assert fake.call_count == 2
+    repair_prompt = fake.call_args_list[1].args[1]
+    assert "previous reply was invalid" in repair_prompt
+
+
+def test_complete_json_raises_when_repair_fails(
+    client: LLMClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = MagicMock(side_effect=["bad", "still bad"])
+    monkeypatch.setattr(client, "complete", fake)
+    with pytest.raises(ValidationError):
+        client.complete_json("sys", "user", Outline)
+    assert fake.call_count == 2  # one try + one repair, then it stops
