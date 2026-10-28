@@ -1,0 +1,49 @@
+[project]
+name = "blogagent"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "SubCoder006", email = "subayanghosh1804@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "duckduckgo-search>=8.1.1",
+    "groq>=1.7.0",
+    "langgraph>=1.2.18",
+    "pydantic>=2.14.1",
+    "tavily-python>=0.8.5",
+    "tenacity>=9.2.1",
+    "trafilatura>=2.3.1",
+]
+
+[project.scripts]
+blogagent = "blogagent:main"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.3",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "--cov=blogagent --cov-report=term-missing --cov-fail-under=80"
+testpaths = ["tests"]
