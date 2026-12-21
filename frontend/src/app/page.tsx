@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useState } from "react";
 import {
   ApiError,
   type JobView,
@@ -8,17 +8,25 @@ import {
   checkHealth,
   createJob,
   getJob,
+  getMarkdown,
   pdfUrl,
 } from "@/lib/api";
 
 const STORAGE_KEY = "blogagent:job";
 
 const STEPS = [
-  { key: "plan", label: "Planning the outline" },
-  { key: "research", label: "Researching sources" },
-  { key: "write", label: "Writing the sections" },
-  { key: "edit", label: "Editing" },
-  { key: "pdf", label: "Building the PDF" },
+  { key: "plan", label: "Planning the outline", hint: "Choosing sections and search queries" },
+  { key: "research", label: "Researching sources", hint: "Reading the web for facts" },
+  { key: "write", label: "Writing the sections", hint: "Drafting from the research notes" },
+  { key: "edit", label: "Editing", hint: "Checking claims and clarity" },
+  { key: "pdf", label: "Building the PDF", hint: "Typesetting the final document" },
+];
+
+const IDEAS = [
+  "How do vector databases work?",
+  "A beginner's guide to Kubernetes",
+  "Why sleep matters for learning",
+  "The history of the printing press",
 ];
 
 function remember(id: string) {
@@ -28,7 +36,6 @@ function remember(id: string) {
     /* storage unavailable */
   }
 }
-
 function forget() {
   try {
     localStorage.removeItem(STORAGE_KEY);
@@ -36,7 +43,6 @@ function forget() {
     /* storage unavailable */
   }
 }
-
 function recall(): string | null {
   try {
     return localStorage.getItem(STORAGE_KEY);
@@ -45,27 +51,153 @@ function recall(): string | null {
   }
 }
 
-function Progress({ job }: { job: JobView }) {
-  if (job.status === "queued") {
-    const wait = job.ahead > 0 ? ` (${job.ahead} ahead of you)` : "";
-    return <p className="text-neutral-600 dark:text-neutral-300">Waiting in line{wait}…</p>;
-  }
-  const current = STEPS.findIndex((step) => step.key === job.stage);
+/* ───────── Icons ───────── */
+const svgProps = {
+  width: 18,
+  height: 18,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 2,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+  "aria-hidden": true,
+} as const;
+
+function IconDownload({ size = 18 }: { size?: number }) {
   return (
-    <ol className="space-y-2">
+    <svg {...svgProps} width={size} height={size}>
+      <path d="M12 3v12" />
+      <path d="m7 11 5 5 5-5" />
+      <path d="M5 21h14" />
+    </svg>
+  );
+}
+function IconCheck() {
+  return (
+    <svg {...svgProps} width={16} height={16}>
+      <path d="m5 12.5 4.5 4.5L19 7" />
+    </svg>
+  );
+}
+function IconExternal() {
+  return (
+    <svg {...svgProps} width={16} height={16}>
+      <path d="M14 4h6v6" />
+      <path d="M20 4 10 14" />
+      <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}
+function IconCopy() {
+  return (
+    <svg {...svgProps} width={16} height={16}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+    </svg>
+  );
+}
+function IconSpark() {
+  return (
+    <svg {...svgProps} width={18} height={18}>
+      <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" />
+    </svg>
+  );
+}
+function Logo() {
+  return (
+    <svg width="36" height="36" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#ff9a62" />
+          <stop offset="0.55" stopColor="#a78bfa" />
+          <stop offset="1" stopColor="#5eead4" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="10" fill="url(#logo-g)" />
+      <path
+        d="M8 21c3.5-9 8.5-2 12-10M11.5 25c4-8 8.5-1.5 12-9.5"
+        stroke="#07091a"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
+
+/* ───────── Small components ───────── */
+function Notice({ tone, children }: { tone: "info" | "warn" | "error" | "ok"; children: ReactNode }) {
+  return (
+    <p role={tone === "error" ? "alert" : "status"} className={`notice notice-${tone}`}>
+      {children}
+    </p>
+  );
+}
+
+function Slider({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (v: number) => void;
+}) {
+  const pct = ((value - min) / (max - min)) * 100;
+  return (
+    <label className="field">
+      <span className="field-row">
+        <span className="field-label">{label}</span>
+        <span className="field-value">{value}</span>
+      </span>
+      <input
+        type="range"
+        className="slider"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        style={{ "--fill": `${pct}%` } as CSSProperties}
+      />
+    </label>
+  );
+}
+
+function Stepper({ job }: { job: JobView }) {
+  if (job.status === "queued") {
+    return (
+      <div className="queue" role="status">
+        <span className="pulse" />
+        <div>
+          <p className="queue-title">You are in the queue</p>
+          <p className="muted small">
+            {job.ahead > 0 ? `${job.ahead} ${job.ahead === 1 ? "post" : "posts"} ahead of you` : "Starting shortly"}
+          </p>
+        </div>
+      </div>
+    );
+  }
+  const found = STEPS.findIndex((s) => s.key === job.stage);
+  const current = found === -1 ? 0 : found;
+  return (
+    <ol className="steps" aria-live="polite">
       {STEPS.map((step, i) => {
         const state = i < current ? "done" : i === current ? "active" : "todo";
-        const mark = state === "done" ? "✓" : state === "active" ? "…" : "·";
-        const style =
-          state === "active"
-            ? "font-semibold"
-            : state === "done"
-              ? "text-neutral-500"
-              : "text-neutral-400";
         return (
-          <li key={step.key} className={`flex gap-3 ${style}`}>
-            <span className="w-4 text-center">{mark}</span>
-            {step.label}
+          <li key={step.key} className={`step step-${state}`}>
+            <span className="step-dot">{state === "done" ? <IconCheck /> : i + 1}</span>
+            <div>
+              <p className="step-label">{step.label}</p>
+              {state === "active" && <p className="step-hint">{step.hint}</p>}
+            </div>
           </li>
         );
       })}
@@ -77,70 +209,145 @@ function Result({
   job,
   approving,
   onApprove,
+  onReset,
 }: {
   job: JobView;
   approving: boolean;
   onApprove: () => void;
+  onReset: () => void;
 }) {
+  const [tab, setTab] = useState<"read" | "pdf">("read");
+  const [markdown, setMarkdown] = useState<string | null>(null);
+  const [mdError, setMdError] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getMarkdown(job.id)
+      .then((text) => {
+        if (!cancelled) setMarkdown(text);
+      })
+      .catch(() => {
+        if (!cancelled) setMdError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [job.id]);
+
+  // The page header already shows the title, so drop the document's own H1.
+  const body = markdown === null ? null : markdown.replace(/^\s*# .*\r?\n+/, "");
+  const minutes = Math.max(1, Math.round(job.words / 220));
+
+  async function copy() {
+    if (!markdown) return;
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold">{job.title}</h2>
-        <p className="text-sm text-neutral-500">
-          {job.words} words · {job.pages} {job.pages === 1 ? "page" : "pages"}
-        </p>
+    <div className="rise">
+      <header>
+        <p className="eyebrow">Draft ready</p>
+        <h2 className="result-title">{job.title}</h2>
+        <ul className="chips">
+          <li className="chip">{job.words} words</li>
+          <li className="chip">
+            {job.pages} {job.pages === 1 ? "page" : "pages"}
+          </li>
+          <li className="chip">~{minutes} min read</li>
+          <li className={`chip ${job.editor_approved ? "chip-ok" : "chip-warn"}`}>
+            {job.editor_approved ? "Editor approved" : "Editor flagged concerns"}
+          </li>
+        </ul>
+      </header>
+
+      <div className="toolbar">
+        <div className="tabs" role="tablist" aria-label="Preview">
+          <button type="button" role="tab" aria-selected={tab === "read"} className="tab" onClick={() => setTab("read")}>
+            Read
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "pdf"} className="tab" onClick={() => setTab("pdf")}>
+            PDF
+          </button>
+        </div>
+        <div className="toolbar-actions">
+          {tab === "read" ? (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={copy} disabled={!markdown}>
+              <IconCopy /> {copied ? "Copied" : "Copy text"}
+            </button>
+          ) : (
+            <a className="btn btn-ghost btn-sm" href={pdfUrl(job.id)} target="_blank" rel="noreferrer">
+              <IconExternal /> Open in new tab
+            </a>
+          )}
+          {job.approved ? (
+            <span className="badge-ok">
+              <IconCheck /> Approved
+            </span>
+          ) : (
+            <button type="button" className="btn btn-ok btn-sm" onClick={onApprove} disabled={approving}>
+              {approving ? "Approving…" : "Approve"}
+            </button>
+          )}
+        </div>
       </div>
 
-      {job.editor_approved ? (
-        <p className="rounded-lg bg-green-100 px-3 py-2 text-sm text-green-900 dark:bg-green-950 dark:text-green-200">
-          The editor approved this draft.
-        </p>
-      ) : (
-        <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+      {!job.editor_approved && (
+        <Notice tone="warn">
           The editor still had concerns after two revisions. Read it carefully before you approve.
-        </p>
+        </Notice>
       )}
 
-      <div className="flex flex-wrap gap-3">
-        <a
-          href={pdfUrl(job.id, true)}
-          className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white dark:bg-white dark:text-neutral-900"
-        >
-          Download PDF
-        </a>
-        <a
-          href={pdfUrl(job.id)}
-          target="_blank"
-          rel="noreferrer"
-          className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium dark:border-neutral-700"
-        >
-          Open in new tab
-        </a>
-        {job.approved ? (
-          <span className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white">
-            Approved ✓
-          </span>
+      <div className="panel">
+        {tab === "read" ? (
+          <article className="reader">
+            {mdError ? (
+              <Notice tone="error">Could not load the text preview. The PDF is still available.</Notice>
+            ) : body === null ? (
+              <div aria-busy="true">
+                <div className="skeleton" style={{ width: "40%" }} />
+                <div className="skeleton" />
+                <div className="skeleton" />
+                <div className="skeleton" style={{ width: "85%" }} />
+              </div>
+            ) : (
+              <div className="md">
+                <pre style={{ margin: 0, whiteSpace: "pre-wrap", font: "inherit" }}>{body}</pre>
+              </div>
+            )}
+          </article>
         ) : (
-          <button
-            type="button"
-            onClick={onApprove}
-            disabled={approving}
-            className="rounded-lg border border-green-600 px-4 py-2 text-sm font-medium text-green-700 disabled:opacity-50 dark:text-green-400"
-          >
-            {approving ? "Approving…" : "Approve"}
-          </button>
+          <iframe src={pdfUrl(job.id)} title="PDF preview" className="pdf-frame" />
         )}
       </div>
 
-      <iframe
-        src={pdfUrl(job.id)}
-        title="PDF preview"
-        className="h-[75vh] w-full rounded-lg border border-neutral-300 dark:border-neutral-700"
-      />
+      <section className="cta">
+        <h3>
+          Your PDF is <span className="grad-text">ready</span>
+        </h3>
+        <p>
+          {job.pages} {job.pages === 1 ? "page" : "pages"}, {job.words} words, typeset and ready to share.
+        </p>
+        <a className="btn btn-primary btn-lg" href={pdfUrl(job.id, true)} download>
+          <IconDownload size={22} /> Download PDF
+        </a>
+        <div className="cta-links">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onReset}>
+            <IconSpark /> Write another post
+          </button>
+        </div>
+      </section>
     </div>
   );
 }
 
+/* ───────── Page ───────── */
 export default function Home() {
   const [server, setServer] = useState<"checking" | "waking" | "ready">("checking");
   const [topic, setTopic] = useState("");
@@ -234,11 +441,7 @@ export default function Home() {
     setError(null);
     setSubmitting(true);
     try {
-      const created = await createJob({
-        topic: topic.trim(),
-        sections,
-        words_per_section: words,
-      });
+      const created = await createJob({ topic: topic.trim(), sections, words_per_section: words });
       remember(created.id);
       setJob(created);
     } catch (err) {
@@ -267,115 +470,110 @@ export default function Home() {
   }
 
   const canSubmit = server === "ready" && !submitting && topic.trim().length >= 3;
+  const total = sections * words;
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10">
-      <h1 className="text-3xl font-bold">Blog Agent</h1>
-      <p className="mt-1 text-neutral-500">
-        Give it a topic. It researches, writes, edits and hands you a PDF.
-      </p>
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <Logo />
+          <span className="brand-name">
+            Blog<span className="grad-text">Agent</span>
+          </span>
+        </div>
+        <div className={`status ${server === "ready" ? "status-ok" : ""}`} role="status">
+          <span className="status-dot" />
+          {server === "ready" ? "Server online" : "Waking server…"}
+        </div>
+      </header>
 
-      {server !== "ready" && (
-        <p className="mt-6 rounded-lg bg-blue-100 px-3 py-2 text-sm text-blue-900 dark:bg-blue-950 dark:text-blue-200">
-          Waking up the server. The free tier sleeps when idle, so this can take up to a minute.
-        </p>
-      )}
-
-      {error && (
-        <p className="mt-6 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900 dark:bg-red-950 dark:text-red-200">
-          {error}
-        </p>
-      )}
-
-      <section className="mt-8">
+      <main className={job?.status === "done" ? "container container-wide" : "container"}>
         {!job && (
-          <form onSubmit={onSubmit} className="space-y-6">
-            <label className="block">
-              <span className="text-sm font-medium">Topic</span>
+          <section className="hero rise">
+            <p className="eyebrow">Research · Write · Edit · PDF</p>
+            <h1>
+              Turn any topic into a <span className="grad-text">polished PDF</span>
+            </h1>
+            <p className="hero-sub">
+              Give it a subject. A small team of AI agents researches the web, writes each section, edits the
+              result and hands you a clean document.
+            </p>
+          </section>
+        )}
+
+        {server !== "ready" && (
+          <Notice tone="info">
+            Waking up the server. The free tier sleeps when idle, so this can take up to a minute.
+          </Notice>
+        )}
+        {error && <Notice tone="error">{error}</Notice>}
+
+        {!job && (
+          <form onSubmit={onSubmit} className="card stack rise">
+            <div>
+              <label className="field-label" htmlFor="topic">
+                What should we write about?
+              </label>
               <input
+                id="topic"
+                className="input"
+                style={{ marginTop: "0.55rem" }}
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 maxLength={200}
                 placeholder="How do vector databases work?"
-                className="mt-1 w-full rounded-lg border border-neutral-300 bg-transparent px-3 py-2 dark:border-neutral-700"
+                autoComplete="off"
               />
-            </label>
+              <div className="ideas">
+                {IDEAS.map((idea) => (
+                  <button key={idea} type="button" className="idea" onClick={() => setTopic(idea)}>
+                    {idea}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-            <label className="block">
-              <span className="text-sm font-medium">Sections: {sections}</span>
-              <input
-                type="range"
-                min={3}
-                max={7}
-                value={sections}
-                onChange={(e) => setSections(Number(e.target.value))}
-                className="mt-1 w-full"
-              />
-            </label>
+            <div className="grid-2">
+              <Slider label="Sections" value={sections} min={3} max={7} onChange={setSections} />
+              <Slider label="Words per section" value={words} min={80} max={400} step={20} onChange={setWords} />
+            </div>
 
-            <label className="block">
-              <span className="text-sm font-medium">Words per section: {words}</span>
-              <input
-                type="range"
-                min={80}
-                max={400}
-                step={20}
-                value={words}
-                onChange={(e) => setWords(Number(e.target.value))}
-                className="mt-1 w-full"
-              />
-            </label>
+            <div className="summary">
+              About <strong>{total} words</strong> in total
+            </div>
 
-            <p className="text-sm text-neutral-500">About {sections * words} words in total.</p>
-
-            <button
-              type="submit"
-              disabled={!canSubmit}
-              className="rounded-lg bg-neutral-900 px-5 py-2 font-medium text-white disabled:opacity-40 dark:bg-white dark:text-neutral-900"
-            >
+            <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={!canSubmit}>
               {submitting ? "Starting…" : "Write my post"}
             </button>
           </form>
         )}
 
-        {job && (job.status === "queued" || job.status === "running") && (
-          <div className="space-y-4">
-            <p className="text-sm text-neutral-500">
-              Topic: <span className="font-medium">{topic || "your topic"}</span>. This can take a
-              few minutes. You can refresh the page and it will pick up where it left off.
+        {job && active && (
+          <section className="card rise">
+            <p className="eyebrow">In progress</p>
+            <h2 className="h2">Writing your post</h2>
+            <p className="muted small" style={{ marginTop: "0.5rem" }}>
+              This can take a few minutes. You can refresh the page and it will pick up where it left off.
             </p>
-            <Progress job={job} />
-          </div>
+            <Stepper job={job} />
+          </section>
         )}
 
         {job?.status === "failed" && (
-          <div className="space-y-4">
-            <p className="rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900 dark:bg-red-950 dark:text-red-200">
-              {job.error ?? "The job failed."}
-            </p>
-            <button
-              type="button"
-              onClick={reset}
-              className="rounded-lg border border-neutral-300 px-4 py-2 text-sm dark:border-neutral-700"
-            >
+          <section className="card stack rise">
+            <Notice tone="error">{job.error ?? "The job failed."}</Notice>
+            <button type="button" className="btn btn-ghost" onClick={reset}>
               Try again
             </button>
-          </div>
+          </section>
         )}
 
         {job?.status === "done" && (
-          <div className="space-y-6">
-            <Result job={job} approving={approving} onApprove={onApprove} />
-            <button
-              type="button"
-              onClick={reset}
-              className="rounded-lg border border-neutral-300 px-4 py-2 text-sm dark:border-neutral-700"
-            >
-              Write another post
-            </button>
-          </div>
+          <Result key={job.id} job={job} approving={approving} onApprove={onApprove} onReset={reset} />
         )}
-      </section>
-    </main>
+      </main>
+
+      <footer className="footer">Built with FastAPI, LangGraph and Next.js</footer>
+    </div>
   );
 }

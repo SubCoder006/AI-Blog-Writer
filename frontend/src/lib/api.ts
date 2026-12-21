@@ -71,6 +71,17 @@ export function approveJob(id: string): Promise<JobView> {
   return request<JobView>(`jobs/${id}/approve`, { method: "POST" });
 }
 
+export async function getMarkdown(id: string): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/jobs/${id}/markdown`, { cache: "no-store" });
+  } catch {
+    throw new ApiError(0, "Network error. Check your connection.");
+  }
+  if (!res.ok) throw new ApiError(res.status, `Request failed (${res.status})`);
+  return res.text();
+}
+
 export function pdfUrl(id: string, download = false): string {
   return `/api/jobs/${id}/pdf${download ? "?download=true" : ""}`;
 }
