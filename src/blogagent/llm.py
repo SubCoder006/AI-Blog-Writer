@@ -1,25 +1,62 @@
 import json
 import re
+import sys
 from typing import TypeVar
 
 from groq import Groq, RateLimitError
 from pydantic import BaseModel
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import (
+    RetryCallState,
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 PRIMARY = "llama-3.3-70b-versatile"
 FALLBACK = "llama-3.1-8b-instant"
 
 T = TypeVar("T", bound=BaseModel)
+MAX_ATTEMPTS = 4
+MAX_RETRY_AFTER = 60.0
+_BACKOFF = wait_exponential(multiplier=2, min=2, max=30)
+
+
+def _wait_for_rate_limit(retry_state: RetryCallState) -> float:
+    """Wait as long as Groq's retry-after header says (capped), else back off exponentially."""
+    outcome = retry_state.outcome
+    exc = outcome.exception() if outcome is not None else None
+    response = getattr(exc, "response", None)
+    header = response.headers.get("retry-after") if response is not None else None
+    if header:
+        try:
+            return min(float(header), MAX_RETRY_AFTER)
+        except ValueError:
+            pass
+    return float(_BACKOFF(retry_state))
+
+
+def _announce(retry_state: RetryCallState) -> None:
+    action = retry_state.next_action
+    seconds = action.sleep if action is not None else 0
+    print(
+        f"Rate limited by Groq. Waiting {seconds:.0f}s "
+        f"(attempt {retry_state.attempt_number} of {MAX_ATTEMPTS})...",
+        file=sys.stderr,
+    )
 
 
 class LLMClient:
-    def __init__(self, api_key: str) -> None:
-        self._client = Groq(api_key=api_key)
+    def __init__(self, api_key: str, primary: str = PRIMARY, fallback: str = FALLBACK) -> None:
+        self._client = Groq(api_key=api_key, max_retries=0)
+        self._primary = primary
+        self._fallback = fallback
 
     @retry(
         retry=retry_if_exception_type(RateLimitError),
-        wait=wait_exponential(multiplier=2, min=2, max=30),
-        stop=stop_after_attempt(4),
+        wait=_wait_for_rate_limit,
+        stop=stop_after_attempt(MAX_ATTEMPTS),
+        before_sleep=_announce,
         reraise=True,
     )
     def _call(self, model: str, system: str, user: str) -> str:
@@ -35,9 +72,9 @@ class LLMClient:
 
     def complete(self, system: str, user: str) -> str:
         try:
-            return self._call(PRIMARY, system, user)
+            return self._call(self._primary, system, user)
         except RateLimitError:
-            return self._call(FALLBACK, system, user)
+            return self._call(self._fallback, system, user)
 
     def complete_json(self, system: str, user: str, schema: type[T], max_repairs: int = 1) -> T:
         schema_hint = json.dumps(schema.model_json_schema())

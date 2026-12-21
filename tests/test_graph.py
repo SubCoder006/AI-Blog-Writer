@@ -109,3 +109,17 @@ def test_pipeline_requires_nonempty_topic(tmp_path: Path) -> None:
             ResearchCache(tmp_path / "c.db"),
         )
         run_pipeline(compiled, "   ")
+
+
+def test_pipeline_reports_stages(tmp_path: Path) -> None:
+    stages: list[str] = []
+    searcher = MagicMock()
+    searcher.search.return_value = []
+    compiled = build_graph(
+        cast(LLMClient, FakeLLM(approve_on=1)),
+        cast(Searcher, searcher),
+        ResearchCache(tmp_path / "c.db"),
+        on_stage=stages.append,
+    )
+    run_pipeline(compiled, "topic")
+    assert stages == ["plan", "research", "write", "edit"]

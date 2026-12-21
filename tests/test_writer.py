@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from blogagent.agents.writer import write
+from blogagent.config import BlogConfig
 from blogagent.schemas import (
     EditorFeedback,
     Issue,
@@ -108,3 +109,17 @@ def test_write_requires_notes_for_every_section() -> None:
     del notes["Section 2"]
     with pytest.raises(ValueError):
         write({"outline": _outline(), "notes": notes}, MagicMock())
+
+
+def test_writer_prompt_states_word_range() -> None:
+    llm = MagicMock()
+    llm.complete.return_value = NEW
+    write({"outline": _outline(), "notes": _notes()}, llm, BlogConfig(words_per_section=150))
+    assert "120 to 180 words" in llm.complete.call_args.args[0]
+
+
+def test_writer_normalizes_unicode_hyphens() -> None:
+    llm = MagicMock()
+    llm.complete.return_value = "state\u2011of\u2011the\u2011art " * 10
+    result = write({"outline": _outline(), "notes": _notes()}, llm)
+    assert "\u2011" not in result["drafts"]["Section 0"].markdown

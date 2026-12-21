@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from blogagent!")
+"""Multi-agent blog writer."""

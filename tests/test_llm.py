@@ -8,7 +8,14 @@ from groq import RateLimitError
 from pydantic import ValidationError
 from tenacity import wait_none
 
-from blogagent.llm import FALLBACK, PRIMARY, LLMClient, _extract_json
+from blogagent.llm import (
+    FALLBACK,
+    PRIMARY,
+    LLMClient,
+    _announce,
+    _extract_json,
+    _wait_for_rate_limit,
+)
 from blogagent.schemas import Outline, Section
 
 
@@ -111,3 +118,41 @@ def test_complete_json_raises_when_repair_fails(
     with pytest.raises(ValidationError):
         client.complete_json("sys", "user", Outline)
     assert fake.call_count == 2  # one try + one repair, then it stops
+
+
+# ---- rate-limit waiting ----
+
+
+def _rate_limit_with(headers: dict[str, str]) -> RateLimitError:
+    req = httpx.Request("POST", "https://api.groq.com")
+    resp = httpx.Response(429, request=req, headers=headers)
+    return RateLimitError("429", response=resp, body=None)
+
+
+def _retry_state(exc: BaseException, attempt: int = 1) -> Any:
+    return SimpleNamespace(outcome=SimpleNamespace(exception=lambda: exc), attempt_number=attempt)
+
+
+def test_wait_honors_retry_after() -> None:
+    state = _retry_state(_rate_limit_with({"retry-after": "7"}))
+    assert _wait_for_rate_limit(state) == 7.0
+
+
+def test_wait_caps_retry_after() -> None:
+    state = _retry_state(_rate_limit_with({"retry-after": "600"}))
+    assert _wait_for_rate_limit(state) == 60.0
+
+
+def test_wait_uses_backoff_without_header() -> None:
+    assert _wait_for_rate_limit(_retry_state(_rate_limit())) == 2.0
+
+
+def test_wait_ignores_unparseable_header() -> None:
+    state = _retry_state(_rate_limit_with({"retry-after": "soon"}))
+    assert _wait_for_rate_limit(state) == 2.0
+
+
+def test_announce_prints_wait(capsys: pytest.CaptureFixture[str]) -> None:
+    state = SimpleNamespace(next_action=SimpleNamespace(sleep=3), attempt_number=1)
+    _announce(state)  # type: ignore[arg-type]
+    assert "Waiting 3s" in capsys.readouterr().err

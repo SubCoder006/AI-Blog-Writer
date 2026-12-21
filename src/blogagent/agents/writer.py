@@ -1,13 +1,18 @@
+from blogagent.config import BlogConfig
 from blogagent.llm import LLMClient
 from blogagent.schemas import EditorFeedback, Issue, Outline, ResearchNotes, Section, SectionDraft
 from blogagent.state import BlogState
+from blogagent.textutil import normalize_text
 
-SYSTEM = (
-    "You are a technical blog writer. Write ONE section of a blog post in Markdown, "
-    "150 to 300 words, for the stated audience. Use only the key points provided; "
-    "do not invent statistics or quotes. Do not include the section heading or the post "
-    "title. Return only the Markdown body."
-)
+
+def build_system(config: BlogConfig) -> str:
+    low, high = config.word_range
+    return (
+        "You are a technical blog writer. Write ONE section of a blog post in Markdown, "
+        f"{low} to {high} words, for the stated audience. Stay inside that word range. "
+        "Use only the key points provided; do not invent statistics or quotes. "
+        "Do not include the section heading or the post title. Return only the Markdown body."
+    )
 
 
 def _issues_for(feedback: EditorFeedback, title: str) -> list[Issue]:
@@ -21,6 +26,7 @@ def write_section(
     llm: LLMClient,
     previous: SectionDraft | None = None,
     issues: list[Issue] | None = None,
+    config: BlogConfig | None = None,
 ) -> SectionDraft:
     points = "\n".join(f"- {p}" for p in notes.key_points)
     user = (
@@ -33,12 +39,14 @@ def write_section(
             f"\n\nCurrent draft:\n{previous.markdown}\n\n"
             f"Rewrite it, fixing these editor issues:\n{fixes}"
         )
-    text = llm.complete(SYSTEM, user).strip()
+    system = build_system(config or BlogConfig())
+    text = normalize_text(llm.complete(system, user)).strip()
     return SectionDraft(section_title=section.title, markdown=text)
 
 
-def write(state: BlogState, llm: LLMClient) -> BlogState:
+def write(state: BlogState, llm: LLMClient, config: BlogConfig | None = None) -> BlogState:
     """First pass: write every section. Revision pass: rewrite only flagged sections."""
+    cfg = config or BlogConfig()
     outline = state.get("outline")
     notes = state.get("notes")
     if outline is None or notes is None:
@@ -68,6 +76,7 @@ def write(state: BlogState, llm: LLMClient) -> BlogState:
             llm,
             previous=drafts.get(section.title),
             issues=issues,
+            config=cfg,
         )
 
     revision_count = state.get("revision_count", 0) + (1 if revising is not None else 0)

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any, Literal
 
 from langgraph.graph import END, START, StateGraph
@@ -6,6 +7,7 @@ from blogagent.agents.editor import edit
 from blogagent.agents.planner import plan
 from blogagent.agents.researcher import research
 from blogagent.agents.writer import write
+from blogagent.config import BlogConfig
 from blogagent.llm import LLMClient
 from blogagent.research.cache import ResearchCache
 from blogagent.research.search import Searcher
@@ -24,19 +26,34 @@ def route_after_edit(state: BlogState) -> Literal["write", "end"]:
     return "write"
 
 
-def build_graph(llm: LLMClient, searcher: Searcher, cache: ResearchCache) -> Any:
+def build_graph(
+    llm: LLMClient,
+    searcher: Searcher,
+    cache: ResearchCache,
+    config: BlogConfig | None = None,
+    on_stage: Callable[[str], None] | None = None,
+) -> Any:
     """Wire the agents into a compiled LangGraph. Dependencies are injected here."""
+    cfg = config or BlogConfig()
+
+    def notify(stage: str) -> None:
+        if on_stage is not None:
+            on_stage(stage)
 
     def plan_node(state: BlogState) -> BlogState:
-        return plan(state, llm)
+        notify("plan")
+        return plan(state, llm, cfg)
 
     def research_node(state: BlogState) -> BlogState:
+        notify("research")
         return research(state, llm, searcher, cache)
 
     def write_node(state: BlogState) -> BlogState:
-        return write(state, llm)
+        notify("write")
+        return write(state, llm, cfg)
 
     def edit_node(state: BlogState) -> BlogState:
+        notify("edit")
         return edit(state, llm)
 
     graph = StateGraph(BlogState)
