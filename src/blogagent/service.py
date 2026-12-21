@@ -1,5 +1,6 @@
 import logging
 import os
+import time
 from dataclasses import dataclass
 from typing import Self
 
@@ -7,7 +8,7 @@ from dotenv import load_dotenv
 
 from blogagent.config import word_count
 from blogagent.graph import build_graph, run_pipeline
-from blogagent.jobs import Job, Runner
+from blogagent.jobs import Job, JobTimeout, Runner
 from blogagent.llm import FALLBACK, PRIMARY, LLMClient
 from blogagent.pdf import build_pdf
 from blogagent.render import assemble_markdown
@@ -26,6 +27,7 @@ class Settings:
     cache_path: str
     api_key: str | None
     origins: tuple[str, ...]
+    job_timeout: float = 600.0
 
     @classmethod
     def from_env(cls) -> Self:
@@ -40,6 +42,7 @@ class Settings:
             cache_path=env.get("CACHE_PATH", "research_cache.db"),
             api_key=env.get("APP_API_KEY") or None,
             origins=origins,
+            job_timeout=float(env.get("JOB_TIMEOUT", "600")),
         )
 
 
@@ -49,11 +52,14 @@ def make_runner(settings: Settings) -> Runner:
             raise RuntimeError("GROQ_API_KEY is not set")
         # Created here, on the worker thread: SQLite connections can't cross threads
         cache = ResearchCache(settings.cache_path)
+        deadline = time.monotonic() + settings.job_timeout
         try:
             searcher = Searcher(cache, tavily_key=settings.tavily_key)
             llm = LLMClient(settings.groq_key, primary=settings.primary, fallback=settings.fallback)
 
             def on_stage(stage: str) -> None:
+                if time.monotonic() > deadline:
+                    raise JobTimeout()
                 job.stage = stage
 
             compiled = build_graph(llm, searcher, cache, job.config, on_stage)

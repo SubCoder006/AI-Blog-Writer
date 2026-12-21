@@ -1,10 +1,11 @@
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from blogagent.config import BlogConfig
-from blogagent.jobs import Job
+from blogagent.jobs import Job, JobTimeout
 from blogagent.schemas import EditorFeedback, Outline, Section, SectionDraft
 from blogagent.service import Settings, make_runner
 from blogagent.state import BlogState
@@ -76,3 +77,22 @@ def test_runner_fails_when_no_draft(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     job = Job(id="1", topic="t", config=BlogConfig())
     with pytest.raises(RuntimeError):
         make_runner(_settings(tmp_path))(job)
+
+
+def test_runner_stops_when_deadline_passed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def fake_build(
+        llm: object,
+        searcher: object,
+        cache: object,
+        config: object,
+        on_stage: object,
+    ) -> str:
+        assert callable(on_stage)
+        on_stage("plan")
+        return "compiled"
+
+    monkeypatch.setattr("blogagent.service.build_graph", fake_build)
+    monkeypatch.setattr("blogagent.service.LLMClient", MagicMock())
+    settings = replace(_settings(tmp_path), job_timeout=-1.0)
+    with pytest.raises(JobTimeout):
+        make_runner(settings)(Job(id="1", topic="t", config=BlogConfig()))

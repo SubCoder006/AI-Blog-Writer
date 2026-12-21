@@ -38,8 +38,14 @@ class Job:
 Runner = Callable[[Job], None]
 
 
+class JobTimeout(Exception):
+    """Raised between pipeline stages when a job has run past its time limit."""
+
+
 def public_error(exc: Exception) -> str:
     """A message that is safe to show users. Full details go to the server log."""
+    if isinstance(exc, JobTimeout):
+        return "This post took too long and was stopped. Try fewer or shorter sections."
     if isinstance(exc, RateLimitError):
         return "The AI service is rate limited right now. Please try again in a minute."
     if isinstance(exc, ValidationError):
@@ -72,6 +78,19 @@ class JobManager:
     def get(self, job_id: str) -> Job | None:
         with self._lock:
             return self._jobs.get(job_id)
+
+    def ahead_of(self, job: Job) -> int:
+        """Unfinished jobs submitted before this one. 0 if it is running or finished."""
+        if job.status != QUEUED:
+            return 0
+        with self._lock:
+            ahead = 0
+            for other in self._jobs.values():
+                if other.id == job.id:
+                    break
+                if other.status in (QUEUED, RUNNING):
+                    ahead += 1
+            return ahead
 
     def _evict(self) -> None:
         """Drop the oldest finished jobs once there are too many. Never drops active ones."""

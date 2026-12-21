@@ -1,3 +1,4 @@
+import threading
 import time
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from groq import RateLimitError
 from pydantic import ValidationError
 
 from blogagent.config import BlogConfig
-from blogagent.jobs import DONE, FAILED, Job, JobManager, public_error
+from blogagent.jobs import DONE, FAILED, Job, JobManager, JobTimeout, public_error
 from blogagent.schemas import Section
 
 
@@ -64,3 +65,28 @@ def test_background_worker_runs_job(tmp_path: Path) -> None:
             break
         time.sleep(0.02)
     assert job.status == DONE
+
+
+def test_public_error_for_timeout() -> None:
+    assert "too long" in public_error(JobTimeout())
+
+
+def test_queue_position_counts_unfinished_jobs_ahead() -> None:
+    gate = threading.Event()
+
+    def slow(job: Job) -> None:
+        gate.wait(timeout=5)
+
+    manager = JobManager(slow)
+    first = manager.submit("a", BlogConfig())
+    second = manager.submit("b", BlogConfig())
+    third = manager.submit("c", BlogConfig())
+    assert manager.ahead_of(second) == 1
+    assert manager.ahead_of(third) == 2
+    gate.set()
+    for _ in range(200):
+        if third.status == DONE:
+            break
+        time.sleep(0.02)
+    assert first.status == DONE
+    assert manager.ahead_of(third) == 0

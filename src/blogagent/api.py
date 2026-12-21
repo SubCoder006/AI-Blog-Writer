@@ -28,9 +28,10 @@ class JobView(BaseModel):
     editor_approved: bool | None
     approved: bool
     created: str
+    ahead: int
 
 
-def _view(job: Job) -> JobView:
+def _view(job: Job, ahead: int = 0) -> JobView:
     return JobView(
         id=job.id,
         status=job.status,
@@ -42,6 +43,7 @@ def _view(job: Job) -> JobView:
         editor_approved=job.editor_approved,
         approved=job.approved,
         created=job.created,
+        ahead=ahead,
     )
 
 
@@ -85,11 +87,13 @@ def create_app(manager: JobManager, settings: Settings) -> FastAPI:
         if settings.groq_key is None:
             raise HTTPException(status_code=503, detail="Server is not configured")
         config = BlogConfig(words_per_section=req.words_per_section, num_sections=req.sections)
-        return _view(manager.submit(req.topic, config))
+        job = manager.submit(req.topic, config)
+        return _view(job, manager.ahead_of(job))
 
     @router.get("/jobs/{job_id}")
     def get_job(job_id: str) -> JobView:
-        return _view(find(job_id))
+        job = find(job_id)
+        return _view(job, manager.ahead_of(job))
 
     @router.get("/jobs/{job_id}/markdown")
     def get_markdown(job_id: str) -> Response:
