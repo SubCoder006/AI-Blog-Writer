@@ -13,8 +13,8 @@ from tenacity import (
     wait_exponential,
 )
 
-PRIMARY = "llama-3.3-70b-versatile"
-FALLBACK = "llama-3.1-8b-instant"
+PRIMARY = "openai/gpt-oss-120b"
+FALLBACK = "openai/gpt-oss-20b"
 
 T = TypeVar("T", bound=BaseModel)
 MAX_ATTEMPTS = 4
